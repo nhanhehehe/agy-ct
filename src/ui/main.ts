@@ -87,6 +87,9 @@ const state: {
   inFlight: boolean;
   canCallTools: boolean;
   lastError: string | null;
+  renderedConversationId: string | null;
+  lastMainSignature: string;
+  lastSelectSignature: string;
 } = {
   payload: null,
   sourceFilter: "all",
@@ -98,6 +101,9 @@ const state: {
   inFlight: false,
   canCallTools: true,
   lastError: null,
+  renderedConversationId: null,
+  lastMainSignature: "",
+  lastSelectSignature: "",
 };
 
 let pollTimer: number | null = null;
@@ -195,19 +201,33 @@ function updateTopBarControls(): void {
 
   const list = state.payload?.conversations ?? [];
   if (list.length === 0) {
-    convSelect.innerHTML = `<option value="">No conversations found</option>`;
+    if (state.lastSelectSignature !== "empty" && document.activeElement !== convSelect) {
+      convSelect.innerHTML = `<option value="">No conversations found</option>`;
+      state.lastSelectSignature = "empty";
+    }
     return;
   }
 
   const activeId = state.selectedConversationId ?? state.payload?.active?.id ?? list[0].id;
-  convSelect.innerHTML = list
-    .map((item) => {
-      const selected = item.id === activeId ? "selected" : "";
-      const rel = formatRelativeTime(item.updatedAt);
-      const label = `[${item.surfaceLabel}] ${item.title} (${formatTokens(item.currentContextTokens)} · ${rel})`;
-      return `<option value="${escapeHtml(item.id)}" ${selected}>${escapeHtml(label)}</option>`;
-    })
-    .join("");
+  const selectRows = list.map((item) => {
+    const rel = formatRelativeTime(item.updatedAt);
+    return {
+      id: item.id,
+      selected: item.id === activeId,
+      label: `[${item.surfaceLabel}] ${item.title} (${formatTokens(item.currentContextTokens)} · ${rel})`,
+    };
+  });
+  const selectSignature = `${activeId}|${selectRows.map((r) => `${r.id}:${r.label}`).join(";")}`;
+
+  if (selectSignature !== state.lastSelectSignature && document.activeElement !== convSelect) {
+    convSelect.innerHTML = selectRows
+      .map(
+        (row) =>
+          `<option value="${escapeHtml(row.id)}" ${row.selected ? "selected" : ""}>${escapeHtml(row.label)}</option>`
+      )
+      .join("");
+    state.lastSelectSignature = selectSignature;
+  }
 }
 
 function getEffectiveLimit(snap: ConversationSnapshot): number {
@@ -346,14 +366,46 @@ function render(): void {
 
   const snap = payload.active;
   if (!snap) {
-    mainEl.innerHTML = `
+    if (state.lastMainSignature !== "empty") {
+      mainEl.innerHTML = `
       <section class="cm-empty-card">
         <div class="cm-empty-title">No conversations found for this filter</div>
         <div class="cm-empty-sub">Try switching the surface filter to <strong>All</strong> or start a chat in Antigravity IDE.</div>
       </section>
     `;
+      state.renderedConversationId = null;
+      state.lastMainSignature = "empty";
+    }
     return;
   }
+
+  const mainSignature = [
+    snap.id,
+    snap.title,
+    snap.latestModel,
+    snap.turnCount,
+    snap.currentContextTokens,
+    snap.currentCacheReadTokens,
+    snap.currentUncachedTokens,
+    snap.totalOutputTokens,
+    snap.compactionCount,
+    snap.lastUpdatedAt,
+    snap.turns.length,
+    state.limitOverride ?? "auto",
+    state.showLimitLine ? 1 : 0,
+    state.selectedTurn ?? "none",
+    payload.turnsTruncated ? 1 : 0,
+  ].join("|");
+
+  if (mainSignature === state.lastMainSignature) {
+    return;
+  }
+
+  const sameConversation = state.renderedConversationId === snap.id;
+  const prevLedger = mainEl.querySelector<HTMLElement>(".cm-ledger-wrap");
+  const savedLedgerTop = sameConversation && prevLedger ? prevLedger.scrollTop : 0;
+  const savedLedgerLeft = sameConversation && prevLedger ? prevLedger.scrollLeft : 0;
+  const savedWindowScrollY = sameConversation ? window.scrollY : 0;
 
   const limit = getEffectiveLimit(snap);
   const usagePct = limit > 0 ? Math.min(999, Math.round((snap.currentContextTokens / limit) * 1000) / 10) : 0;
@@ -508,6 +560,17 @@ function render(): void {
   `;
 
   wireDynamicHandlers();
+
+  const nextLedger = mainEl.querySelector<HTMLElement>(".cm-ledger-wrap");
+  if (nextLedger) {
+    nextLedger.scrollTop = savedLedgerTop;
+    nextLedger.scrollLeft = savedLedgerLeft;
+  }
+  if (sameConversation && window.scrollY !== savedWindowScrollY) {
+    window.scrollTo(window.scrollX, savedWindowScrollY);
+  }
+  state.renderedConversationId = snap.id;
+  state.lastMainSignature = mainSignature;
 }
 
 function wireDynamicHandlers(): void {
