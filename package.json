@@ -1,6 +1,28 @@
 {
   "name": "context-meter",
   "version": "0.1.0",
+  "description": "Live context window observer plugin & MCP App for Antigravity IDE, App, and CLI.",
+  "license": "MIT",
+  "author": "Nguyễn Thiện Nhân",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nhanhehehe/agy-ct.git"
+  },
+  "homepage": "https://github.com/nhanhehehe/agy-ct#readme",
+  "bugs": {
+    "url": "https://github.com/nhanhehehe/agy-ct/issues"
+  },
+  "keywords": [
+    "antigravity",
+    "mcp",
+    "mcp-app",
+    "context-window",
+    "token-meter",
+    "developer-tools"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,7 +32,8 @@
     "build": "npm run build:server && npm run build:hook && npm run build:ui",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.mjs",
-    "install:plugin": "node scripts/install-plugin.mjs"
+    "install:plugin": "node scripts/install-plugin.mjs",
+    "uninstall:plugin": "node scripts/uninstall-plugin.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^1.0.0",
