@@ -8,6 +8,7 @@ Antigravity logs per-step token telemetry (`input_tokens`, `cache_read_tokens`, 
 
 **Context Meter** packages:
 - A zero-dependency bundled MCP server (`dist/server.mjs`) exposing `open_context_meter` (Side Pane + Global Sidebar entrypoints) and app-only `get_context_snapshot` for live polling.
+- A `/context` slash command (`skills/context/SKILL.md`) paired with a zero-token `PreInvocation` hook (`hooks.json` -> `dist/hook-context.mjs`) that renders your current context usage inline in chat without calling the model.
 - A single-file CSP-compliant MCP App UI (`dist/app.html`) rendering:
   - Live token usage meter & model limit percentage
   - Cache read vs uncached input segmentation + cache hit rate

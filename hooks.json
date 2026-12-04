@@ -1,0 +1,11 @@
+{
+  "context-slash-command": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node dist/hook-context.mjs",
+        "timeout": 5
+      }
+    ]
+  }
+}

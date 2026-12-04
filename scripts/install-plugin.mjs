@@ -10,8 +10,11 @@ const targetRoot = path.join(os.homedir(), ".gemini", "config", "plugins", "cont
 const requiredFiles = [
   "plugin.json",
   "mcp_config.json",
+  "hooks.json",
   "assets/logo.svg",
+  "skills/context/SKILL.md",
   "dist/server.mjs",
+  "dist/hook-context.mjs",
   "dist/app.html",
 ];
 
@@ -24,12 +27,10 @@ for (const rel of requiredFiles) {
   }
 }
 
-fs.mkdirSync(path.join(targetRoot, "assets"), { recursive: true });
-fs.mkdirSync(path.join(targetRoot, "dist"), { recursive: true });
-
 for (const rel of requiredFiles) {
   const src = path.join(repoRoot, rel);
   const dst = path.join(targetRoot, rel);
+  fs.mkdirSync(path.dirname(dst), { recursive: true });
   fs.copyFileSync(src, dst);
 }
 
