@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { resolveModelContextLimit } from "./core/models.ts";
 import { parseTranscript, type ConversationSnapshot } from "./core/parser.ts";
 import { scanConversations } from "./core/scanner.ts";
@@ -27,13 +26,26 @@ export interface PreInvocationOutput {
   terminationBehavior?: "" | "terminate";
 }
 
-const CONTEXT_SLASH_RE = /^\/(?:context-meter[:/])?context\s*$/i;
+const CONTEXT_SLASH_RE = /^\/(?:context-meter[:/])?context$/i;
+
+function extractCoreUserInput(raw: string): string {
+  const userReqMatch = raw.match(/<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/i);
+  if (userReqMatch) {
+    return userReqMatch[1].trim();
+  }
+  const stripped = raw
+    .replace(/<ADDITIONAL_METADATA>[\s\S]*$/i, "")
+    .replace(/<SKILL>[\s\S]*$/i, "")
+    .replace(/\/context\s+is\s+a\s+\[Slash Command\][\s\S]*$/i, "");
+  return stripped.trim();
+}
 
 export function isContextSlashInput(input: string | undefined | null): boolean {
   if (typeof input !== "string") {
     return false;
   }
-  return CONTEXT_SLASH_RE.test(input.trim());
+  const core = extractCoreUserInput(input);
+  return CONTEXT_SLASH_RE.test(core);
 }
 
 function formatTokens(n: number): string {
@@ -50,12 +62,6 @@ function buildProgressBar(usagePercent: number, width = 20): string {
   const clamped = Math.max(0, Math.min(100, usagePercent));
   const filled = Math.round((clamped / 100) * width);
   return `${"█".repeat(filled)}${"░".repeat(width - filled)}`;
-}
-
-function resolveHealthLabel(usagePercent: number): string {
-  if (usagePercent >= 80) return "Near Limit";
-  if (usagePercent >= 60) return "Warning";
-  return "Healthy";
 }
 
 function inferSurface(transcriptPath: string): { surface: string; surfaceLabel: string } {
@@ -80,30 +86,18 @@ export function formatContextMarkdown(
         : fallbackModel
     );
     const bar = buildProgressBar(0);
-    return [
-      `**Context Window** \`[${bar}]\` **0 / ${formatTokens(modelInfo.limit)}** (**0.0%** · Healthy)`,
-      `- **Model:** \`${modelInfo.label}\` · **Turns:** 0 (chưa có lượt gọi model nào được ghi nhận)`,
-    ].join("\n");
+    return `\`Context Window\` \`[${bar}]\` **0 / ${formatTokens(modelInfo.limit)}** (**0.0%**) · \`0\` turns · \`${modelInfo.label}\``;
   }
 
   const bar = buildProgressBar(snapshot.usagePercent);
-  const healthLabel = resolveHealthLabel(snapshot.usagePercent);
   const cachePct = Math.round(snapshot.latestCacheHitRatio * 100);
   const modelLabel =
     snapshot.latestModel && snapshot.latestModel !== "unknown"
       ? snapshot.latestModel
       : resolveModelContextLimit(fallbackModel).label;
+  const warnSuffix = snapshot.usagePercent >= 80 ? " · ⚠️ /compact" : "";
 
-  const lines = [
-    `**Context Window** \`[${bar}]\` **${formatTokens(snapshot.currentContextTokens)} / ${formatTokens(snapshot.contextLimit)}** (**${snapshot.usagePercent.toFixed(1)}%** · ${healthLabel})`,
-    `- **Cache Hit:** ${cachePct}% (${formatTokens(snapshot.currentCacheReadTokens)} cached + ${formatTokens(snapshot.currentUncachedTokens)} new) · **Peak:** ${formatTokens(snapshot.peakContextTokens)} · **Turns:** ${snapshot.turnCount} · **Model:** \`${modelLabel}\``,
-  ];
-
-  if (snapshot.usagePercent >= 75) {
-    lines.push(`- **Tip:** Context đã đạt ${snapshot.usagePercent.toFixed(1)}%, bạn có thể chạy \`/compact\` để nén hội thoại.`);
-  }
-
-  return lines.join("\n");
+  return `\`Context Window\` \`[${bar}]\` **${formatTokens(snapshot.currentContextTokens)} / ${formatTokens(snapshot.contextLimit)}** (**${snapshot.usagePercent.toFixed(1)}%**) · Cache \`${cachePct}%\` · \`${snapshot.turnCount}\` turns · \`${modelLabel}\`${warnSuffix}`;
 }
 
 function resolveTranscriptSnapshot(input: PreInvocationInput): ConversationSnapshot | null {
@@ -137,6 +131,37 @@ function resolveTranscriptSnapshot(input: PreInvocationInput): ConversationSnaps
   return null;
 }
 
+function writeHookDiag(info: {
+  hookEventName?: string;
+  invocationNum?: number;
+  matched: boolean;
+  rawInputPreview: string;
+  hasTranscriptPath: boolean;
+  turnCount: number | null;
+}): void {
+  const dataDir = process.env.PLUGIN_DATA?.trim();
+  if (!dataDir) {
+    return;
+  }
+  try {
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dataDir, "hook-last.json"),
+      JSON.stringify(
+        {
+          ts: new Date().toISOString(),
+          ...info,
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+  } catch {
+    // Best-effort diagnostics only.
+  }
+}
+
 export function handlePreInvocationHook(rawStdin: string): PreInvocationOutput {
   if (!rawStdin.trim()) {
     return {};
@@ -150,11 +175,46 @@ export function handlePreInvocationHook(rawStdin: string): PreInvocationOutput {
     return {};
   }
 
-  if (!isContextSlashInput(input.lastUserInput)) {
+  const rawInputPreview =
+    typeof input.lastUserInput === "string"
+      ? input.lastUserInput.replace(/\s+/g, " ").slice(0, 160)
+      : "";
+
+  if (typeof input.invocationNum === "number" && input.invocationNum > 1) {
+    writeHookDiag({
+      hookEventName: input.hookEventName,
+      invocationNum: input.invocationNum,
+      matched: false,
+      rawInputPreview,
+      hasTranscriptPath: Boolean(input.transcriptPath),
+      turnCount: null,
+    });
+    return {};
+  }
+
+  const matched = isContextSlashInput(input.lastUserInput);
+  if (!matched) {
+    writeHookDiag({
+      hookEventName: input.hookEventName,
+      invocationNum: input.invocationNum,
+      matched: false,
+      rawInputPreview,
+      hasTranscriptPath: Boolean(input.transcriptPath),
+      turnCount: null,
+    });
     return {};
   }
 
   const snapshot = resolveTranscriptSnapshot(input);
+  writeHookDiag({
+    hookEventName: input.hookEventName,
+    invocationNum: input.invocationNum,
+    matched: true,
+    rawInputPreview,
+    hasTranscriptPath: Boolean(input.transcriptPath),
+    turnCount: snapshot?.turnCount ?? 0,
+  });
+
   const markdown = formatContextMarkdown(snapshot, input.modelName);
 
   return {
@@ -170,33 +230,4 @@ export function handlePreInvocationHook(rawStdin: string): PreInvocationOutput {
     ],
     terminationBehavior: "terminate",
   };
-}
-
-function isExecutedDirectly(): boolean {
-  const entry = process.argv[1];
-  if (!entry) return false;
-  try {
-    return path.resolve(entry) === path.resolve(fileURLToPath(import.meta.url));
-  } catch {
-    return false;
-  }
-}
-
-function readAllStdinSync(): string {
-  try {
-    return fs.readFileSync(0, "utf8");
-  } catch {
-    return "";
-  }
-}
-
-if (isExecutedDirectly()) {
-  try {
-    const raw = readAllStdinSync();
-    const out = handlePreInvocationHook(raw);
-    process.stdout.write(`${JSON.stringify(out)}\n`);
-  } catch (err) {
-    console.error("context-meter hook unexpected error:", err);
-    process.stdout.write("{}\n");
-  }
 }
