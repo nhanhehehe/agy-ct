@@ -1,0 +1,12 @@
+{
+  "name": "context-meter",
+  "displayName": "Context Meter",
+  "description": "Live context window observer for Antigravity IDE and App: tracks current token usage, model limit percentage, cache hit rate, and per-turn context growth.",
+  "version": "0.1.0",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open the Context Meter to inspect my current context window",
+    "Check how full my context window is right now",
+    "Show my recent conversations' context token usage"
+  ]
+}

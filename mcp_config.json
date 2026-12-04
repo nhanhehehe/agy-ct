@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "context_meter": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/dist/server.mjs"],
+      "env": {
+        "CONTEXT_METER_APP_HTML": "${PLUGIN_ROOT}/dist/app.html"
+      }
+    }
+  }
+}
