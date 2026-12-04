@@ -16,6 +16,7 @@ import {
   type ConversationSnapshot,
   type ConversationSummaryItem,
 } from "./core/parser.ts";
+import { fetchConversationTitlesFromApi, resolveConversationTitle } from "./core/titles.ts";
 
 const APP_URI = "ui://context-meter/app.html";
 const APP_MIME_TYPE = "text/html;profile=mcp-app";
@@ -79,10 +80,10 @@ export interface ContextMeterPayload {
   conversations: ConversationSummaryItem[];
 }
 
-function buildSnapshotPayload(args: Record<string, unknown> | undefined): {
+async function buildSnapshotPayload(args: Record<string, unknown> | undefined): Promise<{
   payload: ContextMeterPayload;
   summaryText: string;
-} {
+}> {
   const sourceFilter = parseSourceArg(args?.source);
   const requestedId =
     typeof args?.conversationId === "string" && args.conversationId.trim()
@@ -90,8 +91,13 @@ function buildSnapshotPayload(args: Record<string, unknown> | undefined): {
       : null;
   const envConversationId = process.env.ANTIGRAVITY_CONVERSATION_ID?.trim() || null;
 
-  const records = scanConversations({ source: sourceFilter, limit: 30 });
-  const conversations = records.map((rec) => summarizeConversationFast(rec));
+  const [records, apiTitles] = await Promise.all([
+    Promise.resolve(scanConversations({ source: sourceFilter, limit: 30 })),
+    fetchConversationTitlesFromApi(),
+  ]);
+  const conversations = records.map((rec) =>
+    summarizeConversationFast(rec, resolveConversationTitle(rec, apiTitles))
+  );
 
   let targetRecord = requestedId
     ? records.find((rec) => rec.id === requestedId)
@@ -127,6 +133,7 @@ function buildSnapshotPayload(args: Record<string, unknown> | undefined): {
     surface: targetRecord.surface,
     surfaceLabel: targetRecord.surfaceLabel,
     updatedAt: targetRecord.updatedAt,
+    titleOverride: resolveConversationTitle(targetRecord, apiTitles),
   });
 
   const totalTurnsBeforeTruncation = parsed.turns.length;
@@ -268,7 +275,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     throw new Error(`Unknown tool: ${toolName}`);
   }
 
-  const { payload, summaryText } = buildSnapshotPayload(
+  const { payload, summaryText } = await buildSnapshotPayload(
     request.params.arguments as Record<string, unknown> | undefined
   );
 

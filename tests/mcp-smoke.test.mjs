@@ -135,7 +135,12 @@ test("context-meter MCP server exposes tools, UI resource, and live conversation
       sc.conversations.some((c) => c.id === "90a56b67-c0b1-4edc-b356-7c99b8d86866"),
       "current conversation should appear in scanned list"
     );
+    const currentItem = sc.conversations.find(
+      (c) => c.id === "90a56b67-c0b1-4edc-b356-7c99b8d86866"
+    );
+    assert.equal(currentItem?.title, "Building Antigravity IDE Context Tool");
     assert.equal(sc.active?.id, "90a56b67-c0b1-4edc-b356-7c99b8d86866");
+    assert.equal(sc.active?.title, "Building Antigravity IDE Context Tool");
     assert.ok(sc.active?.turnCount > 0);
 
     const pollCall = await client.request("tools/call", {

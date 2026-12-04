@@ -120,7 +120,13 @@ function toSafeNumber(val: unknown): number {
 
 export function parseTranscript(
   filePath: string,
-  meta: { id: string; surface: string; surfaceLabel: string; updatedAt?: string }
+  meta: {
+    id: string;
+    surface: string;
+    surfaceLabel: string;
+    updatedAt?: string;
+    titleOverride?: string;
+  }
 ): ConversationSnapshot {
   let rawText = "";
   try {
@@ -129,8 +135,9 @@ export function parseTranscript(
     rawText = "";
   }
 
-  let title = meta.id.slice(0, 8);
-  let titleResolved = false;
+  const trimmedOverride = meta.titleOverride?.trim();
+  let title = trimmedOverride ? collapseWhitespace(trimmedOverride, 80) : meta.id.slice(0, 8);
+  let titleResolved = Boolean(trimmedOverride);
   const turns: ContextTurn[] = [];
   let prevTotal = 0;
   let peakContextTokens = 0;
@@ -254,12 +261,16 @@ export function parseTranscript(
   };
 }
 
-export function summarizeConversationFast(record: ConversationRecord): ConversationSummaryItem {
+export function summarizeConversationFast(
+  record: ConversationRecord,
+  titleOverride?: string
+): ConversationSummaryItem {
   const snap = parseTranscript(record.transcriptPath, {
     id: record.id,
     surface: record.surface,
     surfaceLabel: record.surfaceLabel,
     updatedAt: record.updatedAt,
+    titleOverride,
   });
 
   return {
