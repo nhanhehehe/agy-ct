@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -8,6 +10,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
 const serverPath = path.join(repoRoot, "dist", "server.mjs");
 const appHtmlPath = path.join(repoRoot, "dist", "app.html");
+
+const FIXTURE_CONV_ID = "11111111-2222-3333-4444-555555555555";
+const FIXTURE_TITLE = "Sample Context Meter Session";
 
 class McpStdioClient {
   constructor(proc) {
@@ -71,12 +76,69 @@ class McpStdioClient {
 }
 
 test("context-meter MCP server exposes tools, UI resource, and live conversation snapshots", async () => {
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), "agy-ct-smoke-"));
+  const logDir = path.join(
+    fakeHome,
+    ".gemini",
+    "antigravity",
+    "brain",
+    FIXTURE_CONV_ID,
+    ".system_generated",
+    "logs"
+  );
+  const annDir = path.join(fakeHome, ".gemini", "antigravity", "annotations");
+  fs.mkdirSync(logDir, { recursive: true });
+  fs.mkdirSync(annDir, { recursive: true });
+
+  fs.writeFileSync(
+    path.join(logDir, "transcript.jsonl"),
+    [
+      JSON.stringify({
+        step_index: 0,
+        type: "USER_INPUT",
+        created_at: "2026-12-04T00:00:00Z",
+        content: "<USER_REQUEST>Raw user prompt should not override pbtxt title</USER_REQUEST>",
+      }),
+      JSON.stringify({
+        step_index: 1,
+        type: "PLANNER_RESPONSE",
+        created_at: "2026-12-04T00:00:05Z",
+        model: "gemini-4-neon-high",
+        input_tokens: 18_000,
+        cache_read_tokens: 0,
+        output_tokens: 450,
+        tool_calls: [{ name: "read_file" }],
+      }),
+      JSON.stringify({
+        step_index: 2,
+        type: "PLANNER_RESPONSE",
+        created_at: "2026-12-04T00:00:12Z",
+        model: "gemini-4-neon-high",
+        input_tokens: 4_000,
+        cache_read_tokens: 22_000,
+        output_tokens: 600,
+        tool_calls: [{ name: "write_file" }],
+      }),
+    ].join("\n"),
+    "utf8"
+  );
+
+  fs.writeFileSync(
+    path.join(annDir, `${FIXTURE_CONV_ID}.pbtxt`),
+    `title:"${FIXTURE_TITLE}"  last_user_view_time:{seconds:1796362013  nanos:0}`,
+    "utf8"
+  );
+
   const proc = spawn(process.execPath, [serverPath], {
     cwd: repoRoot,
     env: {
       ...process.env,
+      HOME: fakeHome,
+      USERPROFILE: fakeHome,
       CONTEXT_METER_APP_HTML: appHtmlPath,
-      ANTIGRAVITY_CONVERSATION_ID: "90a56b67-c0b1-4edc-b356-7c99b8d86866",
+      ANTIGRAVITY_CONVERSATION_ID: FIXTURE_CONV_ID,
+      ANTIGRAVITY_LS_ADDRESS: "",
+      ANTIGRAVITY_CSRF_TOKEN: "",
     },
     stdio: ["pipe", "pipe", "pipe"],
   });
@@ -130,26 +192,23 @@ test("context-meter MCP server exposes tools, UI resource, and live conversation
     assert.ok(openCall.content?.[0]?.text);
     const sc = openCall.structuredContent;
     assert.ok(sc, "open_context_meter should return structuredContent");
-    assert.ok(Array.isArray(sc.conversations) && sc.conversations.length > 0);
-    assert.ok(
-      sc.conversations.some((c) => c.id === "90a56b67-c0b1-4edc-b356-7c99b8d86866"),
-      "current conversation should appear in scanned list"
-    );
-    const currentItem = sc.conversations.find(
-      (c) => c.id === "90a56b67-c0b1-4edc-b356-7c99b8d86866"
-    );
-    assert.equal(currentItem?.title, "Building Antigravity IDE Context Tool");
-    assert.equal(sc.active?.id, "90a56b67-c0b1-4edc-b356-7c99b8d86866");
-    assert.equal(sc.active?.title, "Building Antigravity IDE Context Tool");
-    assert.ok(sc.active?.turnCount > 0);
+    assert.ok(Array.isArray(sc.conversations) && sc.conversations.length === 1);
+    const currentItem = sc.conversations.find((c) => c.id === FIXTURE_CONV_ID);
+    assert.ok(currentItem, "fixture conversation should appear in scanned list");
+    assert.equal(currentItem.title, FIXTURE_TITLE);
+    assert.equal(sc.active?.id, FIXTURE_CONV_ID);
+    assert.equal(sc.active?.title, FIXTURE_TITLE);
+    assert.equal(sc.active?.turnCount, 2);
 
     const pollCall = await client.request("tools/call", {
       name: "get_context_snapshot",
       arguments: {},
     });
-    assert.equal(pollCall.structuredContent?.active?.id, "90a56b67-c0b1-4edc-b356-7c99b8d86866");
+    assert.equal(pollCall.structuredContent?.active?.id, FIXTURE_CONV_ID);
+    assert.equal(pollCall.structuredContent?.active?.title, FIXTURE_TITLE);
   } finally {
     proc.kill();
+    fs.rmSync(fakeHome, { recursive: true, force: true });
   }
 
   assert.ok(stderr.includes("context-meter MCP server listening on stdio"));
