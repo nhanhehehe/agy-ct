@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Context Meter</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div id="app" class="cm-root">
+      <header class="cm-topbar">
+        <div class="cm-brand">
+          <span id="live-dot" class="cm-live-dot is-live" title="Live polling active"></span>
+          <h1 class="cm-title">Context Meter</h1>
+          <span id="last-sync" class="cm-sync-time">Waiting…</span>
+        </div>
+
+        <div class="cm-controls">
+          <div class="cm-pill-group" role="group" aria-label="Surface filter">
+            <button class="cm-pill is-active" data-source="all" type="button">All</button>
+            <button class="cm-pill" data-source="antigravity-ide" type="button">IDE</button>
+            <button class="cm-pill" data-source="antigravity" type="button">App</button>
+            <button class="cm-pill" data-source="antigravity-cli" type="button">CLI</button>
+          </div>
+
+          <select id="conv-select" class="cm-select" aria-label="Select conversation">
+            <option value="">Loading conversations…</option>
+          </select>
+
+          <button id="live-toggle" class="cm-btn cm-btn-toggle is-active" type="button" title="Toggle 2.5s auto-refresh">
+            Live
+          </button>
+          <button id="refresh-btn" class="cm-btn" type="button" title="Refresh now">
+            Refresh
+          </button>
+        </div>
+      </header>
+
+      <div id="status-banner" class="cm-banner is-hidden"></div>
+
+      <main id="main-content" class="cm-main">
+        <section class="cm-empty-card" id="loading-state">
+          <div class="cm-empty-title">Reading Antigravity transcript telemetry…</div>
+          <div class="cm-empty-sub">Scanning local IDE, App, and CLI sessions.</div>
+        </section>
+      </main>
+    </div>
+
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
