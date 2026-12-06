@@ -64,6 +64,11 @@ interface ConversationSummaryItem {
   updatedAt: string;
 }
 
+interface ThresholdSettings {
+  enabled: boolean;
+  thresholdPercent: number;
+}
+
 interface ContextMeterPayload {
   sourceFilter: SurfaceSource;
   envConversationId: string | null;
@@ -72,9 +77,11 @@ interface ContextMeterPayload {
   turnsTruncated: boolean;
   totalTurnsBeforeTruncation: number;
   conversations: ConversationSummaryItem[];
+  settings?: ThresholdSettings;
 }
 
 const POLL_INTERVAL_MS = 2500;
+const THRESHOLD_PRESETS = [60, 70, 75, 80, 90];
 
 const state: {
   payload: ContextMeterPayload | null;
@@ -90,6 +97,8 @@ const state: {
   renderedConversationId: string | null;
   lastMainSignature: string;
   lastSelectSignature: string;
+  settings: ThresholdSettings;
+  savingSettings: boolean;
 } = {
   payload: null,
   sourceFilter: "all",
@@ -104,6 +113,8 @@ const state: {
   renderedConversationId: null,
   lastMainSignature: "",
   lastSelectSignature: "",
+  settings: { enabled: true, thresholdPercent: 75 },
+  savingSettings: false,
 };
 
 let pollTimer: number | null = null;
@@ -161,6 +172,23 @@ function formatRelativeTime(iso: string): string {
   const diffHr = Math.round(diffMin / 60);
   if (diffHr < 24) return `${diffHr}h ago`;
   return `${Math.round(diffHr / 24)}d ago`;
+}
+
+function clampThreshold(value: number): number {
+  if (!Number.isFinite(value)) {
+    return state.settings.thresholdPercent;
+  }
+  return Math.min(99, Math.max(10, Math.round(value)));
+}
+
+function syncSettingsFromPayload(payload: ContextMeterPayload | null): void {
+  if (!payload?.settings || state.savingSettings) {
+    return;
+  }
+  state.settings = {
+    enabled: Boolean(payload.settings.enabled),
+    thresholdPercent: clampThreshold(payload.settings.thresholdPercent),
+  };
 }
 
 function setBanner(message: string | null): void {
@@ -379,6 +407,10 @@ function render(): void {
     return;
   }
 
+  if (document.activeElement?.id === "alert-threshold-input") {
+    return;
+  }
+
   const mainSignature = [
     snap.id,
     snap.title,
@@ -395,6 +427,8 @@ function render(): void {
     state.showLimitLine ? 1 : 0,
     state.selectedTurn ?? "none",
     payload.turnsTruncated ? 1 : 0,
+    state.settings.enabled ? 1 : 0,
+    state.settings.thresholdPercent,
   ].join("|");
 
   if (mainSignature === state.lastMainSignature) {
@@ -489,8 +523,16 @@ function render(): void {
       <div class="cm-bar-wrap" aria-label="Context window usage">
         <div class="cm-bar-seg cm-bar-cache" style="width:${cachePctOfBar.toFixed(2)}%" title="Cache read: ${formatTokens(snap.currentCacheReadTokens)}"></div>
         <div class="cm-bar-seg cm-bar-uncached" style="width:${uncachedPctOfBar.toFixed(2)}%" title="Uncached input: ${formatTokens(snap.currentUncachedTokens)}"></div>
-        <div class="cm-bar-tick" style="left:75%" title="75% threshold"></div>
-        <div class="cm-bar-tick" style="left:90%" title="90% threshold"></div>
+        ${
+          state.settings.enabled
+            ? `<div class="cm-bar-tick cm-bar-tick-alert" style="left:${state.settings.thresholdPercent}%" title="Inline alert threshold: ${state.settings.thresholdPercent}%"></div>`
+            : `<div class="cm-bar-tick" style="left:75%" title="75% threshold"></div>`
+        }
+        ${
+          !state.settings.enabled || state.settings.thresholdPercent !== 90
+            ? `<div class="cm-bar-tick" style="left:90%" title="90% threshold"></div>`
+            : ""
+        }
       </div>
 
       <div class="cm-bar-legend">
@@ -500,6 +542,44 @@ function render(): void {
         </div>
         <span>Remaining ${formatTokens(remainingTokens)}</span>
       </div>
+
+      <div class="cm-alert-row">
+        <span class="cm-limit-label">Inline Alert:</span>
+        <button
+          id="alert-enabled-toggle"
+          class="cm-btn cm-btn-toggle ${state.settings.enabled ? "is-active" : ""}"
+          type="button"
+          aria-pressed="${state.settings.enabled ? "true" : "false"}"
+          title="Toggle inline chat banner when threshold is reached"
+        >
+          ${state.settings.enabled ? "On" : "Off"}
+        </button>
+        <div class="cm-pill-group" role="group" aria-label="Threshold presets">
+          ${THRESHOLD_PRESETS.map(
+            (pct) =>
+              `<button class="cm-pill ${state.settings.thresholdPercent === pct ? "is-active" : ""}" data-threshold="${pct}" type="button" ${state.settings.enabled ? "" : "disabled"}>${pct}%</button>`
+          ).join("")}
+        </div>
+        <label class="cm-threshold-input-wrap" title="Custom threshold (10–99%)">
+          <input
+            id="alert-threshold-input"
+            class="cm-threshold-input"
+            type="number"
+            min="10"
+            max="99"
+            value="${state.settings.thresholdPercent}"
+            ${state.settings.enabled ? "" : "disabled"}
+            aria-label="Custom alert threshold percentage"
+          />
+          <span class="cm-limit-label">%</span>
+        </label>
+      </div>
+
+      ${
+        state.settings.enabled && usagePct >= state.settings.thresholdPercent
+          ? `<div class="cm-threshold-callout">⚠️ Threshold <strong>${state.settings.thresholdPercent}%</strong> reached (${usagePct.toFixed(1)}%) — consider running <code>/compact</code>.</div>`
+          : ""
+      }
 
       <div class="cm-kpi-grid">
         <div class="cm-kpi">
@@ -574,6 +654,38 @@ function render(): void {
 }
 
 function wireDynamicHandlers(): void {
+  const alertToggleBtn = document.getElementById("alert-enabled-toggle");
+  alertToggleBtn?.addEventListener("click", () => {
+    void saveSettings({ enabled: !state.settings.enabled });
+  });
+
+  const thresholdBtns = mainEl.querySelectorAll<HTMLButtonElement>("[data-threshold]");
+  for (const btn of thresholdBtns) {
+    btn.addEventListener("click", () => {
+      const pct = clampThreshold(Number(btn.dataset.threshold));
+      void saveSettings({ thresholdPercent: pct });
+    });
+  }
+
+  const thresholdInput = document.getElementById("alert-threshold-input") as HTMLInputElement | null;
+  const commitThresholdInput = () => {
+    if (!thresholdInput) return;
+    const pct = clampThreshold(Number(thresholdInput.value));
+    thresholdInput.value = String(pct);
+    if (pct !== state.settings.thresholdPercent) {
+      void saveSettings({ thresholdPercent: pct });
+    } else {
+      render();
+    }
+  };
+  thresholdInput?.addEventListener("change", commitThresholdInput);
+  thresholdInput?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      thresholdInput.blur();
+      commitThresholdInput();
+    }
+  });
+
   const limitBtns = mainEl.querySelectorAll<HTMLButtonElement>("[data-limit]");
   for (const btn of limitBtns) {
     btn.addEventListener("click", () => {
@@ -608,6 +720,45 @@ function wireDynamicHandlers(): void {
   }
 }
 
+async function saveSettings(patch: Partial<ThresholdSettings>): Promise<void> {
+  const prev = { ...state.settings };
+  state.settings = {
+    enabled: patch.enabled !== undefined ? patch.enabled : state.settings.enabled,
+    thresholdPercent:
+      patch.thresholdPercent !== undefined
+        ? clampThreshold(patch.thresholdPercent)
+        : state.settings.thresholdPercent,
+  };
+  render();
+
+  if (!state.canCallTools) {
+    return;
+  }
+
+  state.savingSettings = true;
+  try {
+    const result = await app.callServerTool({
+      name: "save_threshold_settings",
+      arguments: patch,
+    });
+    const saved = (result.structuredContent as { settings?: ThresholdSettings } | undefined)?.settings;
+    if (saved) {
+      state.settings = {
+        enabled: Boolean(saved.enabled),
+        thresholdPercent: clampThreshold(saved.thresholdPercent),
+      };
+      render();
+    }
+  } catch (err) {
+    state.settings = prev;
+    render();
+    const msg = err instanceof Error ? err.message : String(err);
+    setBanner(`Failed to save threshold settings: ${msg}`);
+  } finally {
+    state.savingSettings = false;
+  }
+}
+
 async function fetchSnapshot(manual = false): Promise<void> {
   if (!state.canCallTools || state.inFlight) {
     return;
@@ -630,6 +781,7 @@ async function fetchSnapshot(manual = false): Promise<void> {
 
     if (result.structuredContent) {
       state.payload = result.structuredContent as unknown as ContextMeterPayload;
+      syncSettingsFromPayload(state.payload);
       if (!state.selectedConversationId && state.payload.active?.id) {
         state.selectedConversationId = state.payload.active.id;
       }
@@ -713,6 +865,7 @@ app.ontoolinput = () => {
 app.ontoolresult = (result) => {
   if (result.structuredContent) {
     state.payload = result.structuredContent as unknown as ContextMeterPayload;
+    syncSettingsFromPayload(state.payload);
     if (!state.selectedConversationId && state.payload.active?.id) {
       state.selectedConversationId = state.payload.active.id;
     }

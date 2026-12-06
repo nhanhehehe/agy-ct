@@ -17,6 +17,11 @@ import {
   type ConversationSummaryItem,
 } from "./core/parser.ts";
 import { fetchConversationTitlesFromApi, resolveConversationTitle } from "./core/titles.ts";
+import {
+  readThresholdSettings,
+  writeThresholdSettings,
+  type ThresholdSettings,
+} from "./core/settings.ts";
 
 const APP_URI = "ui://context-meter/app.html";
 const APP_MIME_TYPE = "text/html;profile=mcp-app";
@@ -78,6 +83,7 @@ export interface ContextMeterPayload {
   turnsTruncated: boolean;
   totalTurnsBeforeTruncation: number;
   conversations: ConversationSummaryItem[];
+  settings: ThresholdSettings;
 }
 
 async function buildSnapshotPayload(args: Record<string, unknown> | undefined): Promise<{
@@ -111,6 +117,8 @@ async function buildSnapshotPayload(args: Record<string, unknown> | undefined): 
     targetRecord = records[0];
   }
 
+  const settings = readThresholdSettings();
+
   if (!targetRecord) {
     const payload: ContextMeterPayload = {
       sourceFilter,
@@ -120,6 +128,7 @@ async function buildSnapshotPayload(args: Record<string, unknown> | undefined): 
       turnsTruncated: false,
       totalTurnsBeforeTruncation: 0,
       conversations,
+      settings,
     };
     return {
       payload,
@@ -159,6 +168,7 @@ async function buildSnapshotPayload(args: Record<string, unknown> | undefined): 
       turnsTruncated,
       totalTurnsBeforeTruncation,
       conversations,
+      settings,
     },
     summaryText,
   };
@@ -265,12 +275,59 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
           },
         },
       },
+      {
+        name: "save_threshold_settings",
+        title: "Save Threshold Settings",
+        description: "App-only tool to persist inline context alert threshold settings.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            enabled: {
+              type: "boolean",
+              description: "Enable or disable inline context threshold alerts.",
+            },
+            thresholdPercent: {
+              type: "number",
+              minimum: 10,
+              maximum: 99,
+              description: "Context usage percentage threshold (10-99) to trigger inline alert.",
+            },
+          },
+          additionalProperties: false,
+        },
+        _meta: {
+          ui: {
+            visibility: ["app"],
+          },
+        },
+      },
     ],
   };
 });
 
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const toolName = request.params.name;
+  if (toolName === "save_threshold_settings") {
+    const args = (request.params.arguments ?? {}) as Record<string, unknown>;
+    const update: Partial<ThresholdSettings> = {};
+    if (typeof args.enabled === "boolean") {
+      update.enabled = args.enabled;
+    }
+    if (typeof args.thresholdPercent === "number" && Number.isFinite(args.thresholdPercent)) {
+      update.thresholdPercent = args.thresholdPercent;
+    }
+    const settings = writeThresholdSettings(update);
+    return {
+      content: [
+        {
+          type: "text",
+          text: `Saved inline context alert settings: ${settings.enabled ? "enabled" : "disabled"} at ${settings.thresholdPercent}%.`,
+        },
+      ],
+      structuredContent: { settings },
+    };
+  }
+
   if (toolName !== "open_context_meter" && toolName !== "get_context_snapshot") {
     throw new Error(`Unknown tool: ${toolName}`);
   }

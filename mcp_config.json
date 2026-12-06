@@ -4,7 +4,8 @@
       "command": "node",
       "args": ["${PLUGIN_ROOT}/dist/server.mjs"],
       "env": {
-        "CONTEXT_METER_APP_HTML": "${PLUGIN_ROOT}/dist/app.html"
+        "CONTEXT_METER_APP_HTML": "${PLUGIN_ROOT}/dist/app.html",
+        "PLUGIN_DATA": "${PLUGIN_DATA}"
       }
     }
   }
