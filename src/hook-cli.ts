@@ -1,4 +1,4 @@
-import { handlePreInvocationHook } from "./hook-context.ts";
+import { handleHookEvent } from "./hook-context.ts";
 
 async function readStdinAsync(): Promise<string> {
   process.stdin.setEncoding("utf8");
@@ -12,7 +12,7 @@ async function readStdinAsync(): Promise<string> {
 async function main(): Promise<void> {
   try {
     const raw = await readStdinAsync();
-    const out = handlePreInvocationHook(raw);
+    const out = handleHookEvent(raw);
     process.stdout.write(`${JSON.stringify(out)}\n`);
   } catch (err) {
     console.error("context-meter hook unexpected error:", err);

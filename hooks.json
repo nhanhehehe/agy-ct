@@ -6,6 +6,13 @@
         "command": "node dist/hook-context.mjs",
         "timeout": 5
       }
+    ],
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "node dist/hook-context.mjs",
+        "timeout": 5
+      }
     ]
   }
 }

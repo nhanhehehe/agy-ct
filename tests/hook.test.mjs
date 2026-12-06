@@ -173,3 +173,137 @@ test("PreInvocation hook fails open on invalid stdin JSON", () => {
   const out = runHook("{not-valid-json");
   assert.deepEqual(out, {});
 });
+
+test("PostInvocation hook emits inline banner once when threshold reached and resets after compaction", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-ct-post-"));
+  const dataDir = path.join(tmpDir, "data");
+  const transcriptPath = path.join(tmpDir, "transcript.jsonl");
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(dataDir, "settings.json"),
+    JSON.stringify({ enabled: true, thresholdPercent: 60 }),
+    "utf8"
+  );
+
+  const env = { PLUGIN_DATA: dataDir, CONTEXT_METER_DATA_DIR: dataDir };
+  const payload = JSON.stringify({
+    conversationId: "conv-post-1",
+    transcriptPath,
+    modelName: "gemini-4-neon-high",
+    hookEventName: "PostInvocation",
+  });
+
+  try {
+    // Turn 1: 650K / 1M = 65% >= 60% -> should fire inline banner
+    fs.writeFileSync(
+      transcriptPath,
+      JSON.stringify({
+        step_index: 1,
+        type: "PLANNER_RESPONSE",
+        model: "gemini-4-neon-high",
+        input_tokens: 50_000,
+        cache_read_tokens: 600_000,
+        output_tokens: 300,
+      }),
+      "utf8"
+    );
+    const first = runHook(payload, env);
+    assert.equal(first.terminationBehavior, "");
+    assert.equal(first.injectSteps?.length, 1);
+    assert.equal(first.injectSteps[0].systemMessage.systemMessage, "");
+    const md = first.injectSteps[0].systemMessage.metadata.user_markdown;
+    assert.equal(md.includes("\n"), false);
+    assert.match(md, /≥60%/);
+    assert.match(md, /65\.0%/);
+    assert.match(md, /\/compact/);
+
+    // Turn 2: 720K / 1M = 72% >= 60% -> deduplicated, returns {}
+    fs.appendFileSync(
+      transcriptPath,
+      `\n${JSON.stringify({
+        step_index: 2,
+        type: "PLANNER_RESPONSE",
+        model: "gemini-4-neon-high",
+        input_tokens: 70_000,
+        cache_read_tokens: 650_000,
+        output_tokens: 200,
+      })}`,
+      "utf8"
+    );
+    const second = runHook(payload, env);
+    assert.deepEqual(second, {});
+
+    // Turn 3 (Compaction): 300K / 1M = 30% < 60% -> clears alert state, returns {}
+    fs.appendFileSync(
+      transcriptPath,
+      `\n${JSON.stringify({
+        step_index: 3,
+        type: "PLANNER_RESPONSE",
+        model: "gemini-4-neon-high",
+        input_tokens: 20_000,
+        cache_read_tokens: 280_000,
+        output_tokens: 150,
+      })}`,
+      "utf8"
+    );
+    const compacted = runHook(payload, env);
+    assert.deepEqual(compacted, {});
+
+    // Turn 4: 610K / 1M = 61% >= 60% -> fires again after compaction reset
+    fs.appendFileSync(
+      transcriptPath,
+      `\n${JSON.stringify({
+        step_index: 4,
+        type: "PLANNER_RESPONSE",
+        model: "gemini-4-neon-high",
+        input_tokens: 10_000,
+        cache_read_tokens: 600_000,
+        output_tokens: 150,
+      })}`,
+      "utf8"
+    );
+    const reTriggered = runHook(payload, env);
+    assert.equal(reTriggered.injectSteps?.length, 1);
+    assert.match(reTriggered.injectSteps[0].systemMessage.metadata.user_markdown, /61\.0%/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("PostInvocation hook returns {} when inline alerts are disabled", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-ct-post-off-"));
+  const dataDir = path.join(tmpDir, "data");
+  const transcriptPath = path.join(tmpDir, "transcript.jsonl");
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(dataDir, "settings.json"),
+    JSON.stringify({ enabled: false, thresholdPercent: 50 }),
+    "utf8"
+  );
+  fs.writeFileSync(
+    transcriptPath,
+    JSON.stringify({
+      step_index: 1,
+      type: "PLANNER_RESPONSE",
+      model: "gemini-4-neon-high",
+      input_tokens: 100_000,
+      cache_read_tokens: 800_000,
+      output_tokens: 300,
+    }),
+    "utf8"
+  );
+
+  try {
+    const out = runHook(
+      JSON.stringify({
+        conversationId: "conv-post-off",
+        transcriptPath,
+        hookEventName: "PostInvocation",
+      }),
+      { PLUGIN_DATA: dataDir, CONTEXT_METER_DATA_DIR: dataDir }
+    );
+    assert.deepEqual(out, {});
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -136,6 +136,7 @@ test("context-meter MCP server exposes tools, UI resource, and live conversation
       HOME: fakeHome,
       USERPROFILE: fakeHome,
       CONTEXT_METER_APP_HTML: appHtmlPath,
+      CONTEXT_METER_DATA_DIR: path.join(fakeHome, "plugin-data"),
       ANTIGRAVITY_CONVERSATION_ID: FIXTURE_CONV_ID,
       ANTIGRAVITY_LS_ADDRESS: "",
       ANTIGRAVITY_CSRF_TOKEN: "",
@@ -163,8 +164,10 @@ test("context-meter MCP server exposes tools, UI resource, and live conversation
     const toolsRes = await client.request("tools/list", {});
     const openTool = toolsRes.tools.find((t) => t.name === "open_context_meter");
     const pollTool = toolsRes.tools.find((t) => t.name === "get_context_snapshot");
+    const saveSettingsTool = toolsRes.tools.find((t) => t.name === "save_threshold_settings");
     assert.ok(openTool, "open_context_meter should be registered");
     assert.ok(pollTool, "get_context_snapshot should be registered");
+    assert.ok(saveSettingsTool, "save_threshold_settings should be registered");
 
     assert.equal(openTool._meta?.ui?.resourceUri, "ui://context-meter/app.html");
     assert.deepEqual(openTool._meta?.["com.google.antigravity/ui"]?.entrypoints, [
@@ -172,6 +175,7 @@ test("context-meter MCP server exposes tools, UI resource, and live conversation
       { type: "global", title: "Context Meter" },
     ]);
     assert.deepEqual(pollTool._meta?.ui?.visibility, ["app"]);
+    assert.deepEqual(saveSettingsTool._meta?.ui?.visibility, ["app"]);
 
     const resList = await client.request("resources/list", {});
     const appResource = resList.resources.find((r) => r.uri === "ui://context-meter/app.html");
@@ -199,6 +203,16 @@ test("context-meter MCP server exposes tools, UI resource, and live conversation
     assert.equal(sc.active?.id, FIXTURE_CONV_ID);
     assert.equal(sc.active?.title, FIXTURE_TITLE);
     assert.equal(sc.active?.turnCount, 2);
+    assert.deepEqual(sc.settings, { enabled: true, thresholdPercent: 75 });
+
+    const saveRes = await client.request("tools/call", {
+      name: "save_threshold_settings",
+      arguments: { enabled: true, thresholdPercent: 65 },
+    });
+    assert.deepEqual(saveRes.structuredContent?.settings, {
+      enabled: true,
+      thresholdPercent: 65,
+    });
 
     const pollCall = await client.request("tools/call", {
       name: "get_context_snapshot",
@@ -206,6 +220,10 @@ test("context-meter MCP server exposes tools, UI resource, and live conversation
     });
     assert.equal(pollCall.structuredContent?.active?.id, FIXTURE_CONV_ID);
     assert.equal(pollCall.structuredContent?.active?.title, FIXTURE_TITLE);
+    assert.deepEqual(pollCall.structuredContent?.settings, {
+      enabled: true,
+      thresholdPercent: 65,
+    });
   } finally {
     proc.kill();
     fs.rmSync(fakeHome, { recursive: true, force: true });

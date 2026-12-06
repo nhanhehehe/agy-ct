@@ -513,3 +513,68 @@ body {
   font-size: 12px;
   color: var(--cm-text-muted);
 }
+
+.cm-bar-tick-alert {
+  width: 2px;
+  background: var(--cm-warn);
+  opacity: 0.95;
+}
+
+.cm-alert-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.cm-alert-row .cm-pill:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.cm-threshold-input-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cm-threshold-input {
+  width: 52px;
+  background: var(--cm-surface-alt);
+  color: var(--cm-text);
+  border: 1px solid var(--cm-border);
+  border-radius: 7px;
+  padding: 4px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.cm-threshold-input:focus {
+  outline: none;
+  border-color: var(--cm-accent);
+}
+
+.cm-threshold-input:disabled {
+  opacity: 0.45;
+}
+
+.cm-threshold-callout {
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.12);
+  color: var(--cm-text);
+  font-size: 12px;
+}
+
+.cm-threshold-callout code {
+  background: var(--cm-surface-alt);
+  border: 1px solid var(--cm-border);
+  border-radius: 4px;
+  padding: 1px 4px;
+  font-size: 11px;
+}
